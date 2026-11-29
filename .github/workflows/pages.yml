@@ -1,0 +1,73 @@
+name: Test, build, and publish preview
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --target wasm32-unknown-unknown --target thumbv6m-none-eabi
+          rustup default stable
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test keyer and browser adapter
+        run: cargo test --workspace --locked
+      - name: Build board firmware
+        run: cargo firmware --locked
+      - name: Install pinned Trunk binary
+        working-directory: ${{ runner.temp }}
+        run: |
+          base=https://github.com/trunk-rs/trunk/releases/download/v0.22.2
+          archive=trunk-x86_64-unknown-linux-gnu.tar.gz
+          curl --fail --location --retry 3 --output "$archive" "$base/$archive"
+          curl --fail --location --retry 3 --output "$archive.sha256" "$base/$archive.sha256"
+          printf '%s  %s\n' "$(cat "$archive.sha256")" "$archive" | sha256sum --check
+          mkdir trunk-bin
+          tar -xzf "$archive" -C trunk-bin
+          echo "$RUNNER_TEMP/trunk-bin" >> "$GITHUB_PATH"
+      - name: Build simulator for project Pages URL
+        run: trunk build --config web/Trunk.toml --release --locked --public-url "/${{ github.event.repository.name }}/"
+      - name: Upload simulator build
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-simulator
+          path: target/web-dist
+          if-no-files-found: error
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/web-dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+      - name: Publish simulator
+        id: deployment
+        uses: actions/deploy-pages@v5

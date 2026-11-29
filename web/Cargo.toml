@@ -1,0 +1,12 @@
+[package]
+name = "rp-morse-web"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rp-morse = { path = ".." }
+wasm-bindgen = "=0.2.128"
+embedded-graphics = "0.8"

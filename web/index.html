@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RP Morse · RP2040-Touch-LCD-1.28 simulator</title>
+  <link data-trunk rel="rust">
+  <link data-trunk rel="copy-file" href="app.js">
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101914; color: #e6eee8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 48px 24px; }
+    main { max-width: 850px; margin: auto; }
+    header { margin-bottom: 32px; }
+    h1 { font-size: 38px; letter-spacing: -1.5px; margin: 8px 0; }
+    .eyebrow { color: #8cd5a8; font-size: 12px; letter-spacing: 3px; text-transform: uppercase; }
+    p { color: #aabeb0; line-height: 1.6; }
+    a { color: #9ce9b8; text-underline-offset: 3px; }
+    .wiring { margin-top: 32px; padding: 24px; border: 1px solid #2e4436; border-radius: 12px; }
+    .wiring summary { cursor: pointer; font-size: 20px; font-weight: 600; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #2e4436; text-align: left; }
+    th { color: #9ce9b8; }
+    .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+    .display { padding: 24px 0 32px; display: grid; place-items: center; background: #18251d; border: 1px solid #2e4436; border-radius: 20px; }
+    canvas { width: min(288px, 75vw); height: auto; aspect-ratio: 1; border-radius: 50%; image-rendering: pixelated; box-shadow: 0 0 0 10px #090e0b, 0 16px 35px #0008; }
+    .caption { margin-top: 30px; color: #839b8b; font-size: 12px; letter-spacing: 2px; }
+    .paddles { display: flex; gap: 12px; margin-top: 24px; }
+    button, select, input { font: inherit; border-radius: 8px; border: 1px solid #3c5745; background: #1d3024; color: #edf6ef; padding: 12px; }
+    button { cursor: pointer; }
+    button:hover { background: #2c4935; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #a0eabb; outline-offset: 3px; }
+    .paddle { flex: 1; touch-action: none; user-select: none; font-weight: 600; }
+    .paddle[data-down="true"] { background: #9ce9b8; color: #102317; }
+    .settings { display: flex; gap: 16px; margin-bottom: 24px; }
+    label { display: grid; gap: 8px; color: #aabeb0; font-size: 14px; }
+    input[type=number] { width: 110px; }
+    #message { width: 100%; }
+    .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .readout { padding: 18px; border: 1px solid #2e4436; border-radius: 10px; margin: 24px 0; min-height: 84px; overflow-wrap: anywhere; }
+    .readout small { display: block; color: #8aa793; margin-bottom: 8px; }
+    output { font: 20px ui-monospace, monospace; }
+    #status { font-size: 14px; min-height: 44px; color: #a5d5b5; }
+    .hint { font-size: 13px; }
+    footer { margin-top: 32px; border-top: 1px solid #2e4436; padding-top: 16px; font-size: 13px; color: #839b8b; }
+    @media (max-width: 700px) { body { padding: 28px 16px; } .layout { grid-template-columns: 1fr; gap: 28px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header><span class="eyebrow">Waveshare RP2040-Touch-LCD-1.28</span><h1>RP Morse</h1><p>Your round-screen Morse keyer. Practice offline with the same display and Morse engine as the board.</p></header>
+  <p><a href="https://github.com/aughey/rp-morse">Source code &amp; firmware instructions</a> · <a href="#wiring">Numbered cable pinout</a></p>
+  <div class="layout">
+    <section aria-label="Device display and paddles">
+      <div class="display"><canvas id="screen" width="240" height="240" aria-label="Waveshare circular 240 by 240 device display"></canvas><span class="caption">1.28″ ROUND LCD · 240 × 240</span></div>
+      <div class="paddles"><button class="paddle" id="dit">Dit · ←</button><button class="paddle" id="dah">Dah · →</button></div>
+      <p class="hint">Hold a paddle or use the arrow keys. Hold both to squeeze. Escape stops playback.</p>
+    </section>
+    <section aria-label="Keyer controls">
+      <div class="settings"><label>Speed · WPM<input id="speed" type="number" min="5" max="60" value="20"></label><label>Iambic mode<select id="mode"><option value="b">B</option><option value="a">A</option></select></label></div>
+      <label>Message memory<select id="slot"><option value="0">Memory 1</option><option value="1">Memory 2</option><option value="2">Memory 3</option><option value="3">Memory 4</option></select></label>
+      <label style="margin-top: 16px">Message · up to 48 characters<input id="message" maxlength="48" placeholder="CQ CQ DE N9IOX" autocomplete="off"></label>
+      <div class="actions"><button id="save">Save</button><button id="play">Play</button><button id="stop">Stop</button><button id="clear">Clear text</button></div>
+      <div class="readout"><small>DECODED TEXT</small><output id="decoded" aria-live="polite">—</output><small id="pending"></small></div>
+      <label><span><input id="sound" type="checkbox"> Enable sidetone · 600 Hz</span></label>
+      <p id="status" role="status">Loading Rust simulator…</p>
+    </section>
+  </div>
+  <details class="wiring" id="wiring">
+    <summary>Board wiring · numbered 12-pin cable</summary>
+    <p>SH1.0 connector P2 on the RP2040-Touch-LCD-1.28. Numbers are connector contacts, not GPIO numbers. Views from the wire-entry side and mating face are mirrored. Identify pin 1 from the board pinout and verify continuity to GND before labeling the leads.</p>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Cable pin</th><th scope="col">Signal</th><th scope="col">Morse connection</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>GND</td><td>Paddle and button common ground</td></tr>
+        <tr><td>2</td><td>VSYS</td><td>Power rail; leave disconnected when using USB power</td></tr>
+        <tr><td>3</td><td>RUN</td><td>Hardware reset; leave disconnected</td></tr>
+        <tr><td>4</td><td>BOOT</td><td>Boot control; leave disconnected</td></tr>
+        <tr><td>5</td><td>GND</td><td>Additional ground</td></tr>
+        <tr><td>6</td><td>ADC_AVDD</td><td>Analog supply/reference rail; leave disconnected</td></tr>
+        <tr><td>7</td><td>GP16</td><td>DIT contact to pin 1 or 5</td></tr>
+        <tr><td>8</td><td>GP17</td><td>DAH contact to pin 1 or 5</td></tr>
+        <tr><td>9</td><td>GP18</td><td>Spare, unused</td></tr>
+        <tr><td>10</td><td>GP26</td><td>Radio keying-interface control; never connect directly to the radio jack</td></tr>
+        <tr><td>11</td><td>GP27</td><td>Optional memory button to pin 1 or 5</td></tr>
+        <tr><td>12</td><td>GP28</td><td>Spare, unused</td></tr>
+      </tbody>
+    </table></div>
+    <p>Wire colors are not defined in the manufacturer's schematic and the supplied harness colors have not been verified. Label leads by their confirmed connector number. GPIO uses 3.3 V logic. The screen is wired internally and needs no cable connections.</p>
+    <p>Internal LCD: DC GP8 · CS GP9 · SCK GP10 · MOSI GP11 · MISO GP12 (unused) · reset GP13 · backlight GP25. <a href="https://files.waveshare.com/upload/3/3c/RP2040-Touch-LCD-1.28.pdf">Waveshare schematic</a> · <a href="https://github.com/aughey/rp-morse#numbered-cable-connector-p2">Full wiring instructions</a></p>
+  </details>
+  <footer>Shared Rust keyer and display renderer. Browser practice only; radio TX and USB keyboard output stay disabled. Memories are saved in this browser.</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

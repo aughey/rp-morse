@@ -1,0 +1,29 @@
+[package]
+name = "rp-morse"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+members = ["web"]
+default-members = ["."]
+resolver = "2"
+
+[dependencies]
+embedded-graphics = "0.8"
+heapless = "0.9"
+
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-futures = "0.1"
+embassy-rp = { version = "0.10", features = ["rp2040", "time-driver", "critical-section-impl"] }
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embassy-usb = { version = "0.6", default-features = false }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+debug = 1

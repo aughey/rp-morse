@@ -1,0 +1,5 @@
+[alias]
+firmware = "build --release --target thumbv6m-none-eabi --bin rp-morse"
+
+[target.thumbv6m-none-eabi]
+runner = "elf2uf2-rs -d"
