@@ -3,6 +3,8 @@ use rp_morse::{
     display::{Band, HEIGHT, LEFT, PANEL_SIZE, View, WIDTH, draw_line, row_y, rows},
     memory::{Message, SLOTS},
     morse::{Decoder, Edge, Keyer, Mode, Playback, dit_micros},
+    protocol::Command,
+    ui,
 };
 use wasm_bindgen::prelude::*;
 
@@ -14,7 +16,6 @@ pub struct Simulator {
     keyer: Keyer,
     decoder: Decoder,
     playback: Option<Playback>,
-    memories: [Message; SLOTS],
     now: u64,
     inhibit: bool,
 }
@@ -28,7 +29,6 @@ impl Simulator {
             keyer: Keyer::new(),
             decoder: Decoder::default(),
             playback: None,
-            memories: [Message::EMPTY; SLOTS],
             now: 0,
             inhibit: false,
         }
@@ -93,19 +93,19 @@ impl Simulator {
         if slot >= SLOTS {
             return Err(JsValue::from_str("Invalid memory slot"));
         }
-        if !self.idle() {
+        if !self.idle() || self.view.armed {
             return Err(JsValue::from_str("Stop keying before editing memories"));
         }
         let message = Message::from_text(text).ok_or_else(|| {
             JsValue::from_str("Use up to 48 Morse characters: letters, digits, . , ? / = + - @")
         })?;
-        self.memories[slot] = message;
+        self.view.memories[slot] = message;
         self.view.slot = slot;
         Ok(message.text().to_owned())
     }
 
     pub fn play(&mut self, slot: usize) -> Result<(), JsValue> {
-        if slot >= SLOTS || self.memories[slot] == Message::EMPTY {
+        if slot >= SLOTS || self.view.memories[slot] == Message::EMPTY {
             return Err(JsValue::from_str("Save a message in this slot first"));
         }
         if !self.idle() {
@@ -114,11 +114,13 @@ impl Simulator {
             ));
         }
         self.view.slot = slot;
-        self.playback = Some(Playback::new(self.memories[slot], self.now));
+        self.playback = Some(Playback::new(self.view.memories[slot], self.now));
+        self.view.playing = true;
         Ok(())
     }
 
     pub fn stop(&mut self) {
+        self.view.armed = false;
         self.playback = None;
         self.keyer = Keyer::new();
         self.decoder = Decoder::default();
@@ -141,6 +143,83 @@ impl Simulator {
     }
     pub fn pending(&self) -> String {
         self.view.pending.as_str().to_owned()
+    }
+
+    /// A single contact on the round display, in native 240 x 240 coordinates.
+    pub fn touch(&mut self, x: u16, y: u16) {
+        let Some(command) = ui::tap(&mut self.view, x, y) else {
+            return;
+        };
+        let idle = self.idle();
+        let result = match command {
+            Command::Stop => {
+                self.stop();
+                ""
+            }
+            Command::Speed(wpm) if idle => {
+                self.view.wpm = wpm;
+                ""
+            }
+            Command::Mode(mode) if idle => {
+                self.view.mode = mode;
+                ""
+            }
+            Command::Tx(false) => {
+                self.view.armed = false;
+                ""
+            }
+            Command::Tx(true) if idle && !self.inhibit => {
+                self.view.armed = true;
+                ""
+            }
+            Command::Hid(enabled) => {
+                self.view.hid = enabled;
+                ""
+            }
+            Command::Clear if idle => {
+                self.view.decoded.clear();
+                self.decoder = Decoder::default();
+                ""
+            }
+            Command::Play(slot) if idle => {
+                if self.view.memories[slot] == Message::EMPTY {
+                    "ERR empty memory"
+                } else {
+                    self.playback = Some(Playback::new(self.view.memories[slot], self.now));
+                    self.view.playing = true;
+                    ""
+                }
+            }
+            Command::Store(slot, message) if idle && !self.view.armed => {
+                self.view.memories[slot] = message;
+                self.view.slot = slot;
+                self.view.ui.saved();
+                return;
+            }
+            Command::Store(..) => "Stop; TX off to save",
+            _ => "Release paddles; wait",
+        };
+        self.view.ui.feedback(result);
+    }
+
+    pub fn memory(&self, slot: usize) -> String {
+        self.view
+            .memories
+            .get(slot)
+            .map_or("", Message::text)
+            .to_owned()
+    }
+    pub fn speed(&self) -> u8 {
+        self.view.wpm
+    }
+    pub fn mode_a(&self) -> bool {
+        self.view.mode == Mode::A
+    }
+    pub fn selected_slot(&self) -> usize {
+        self.view.slot
+    }
+    pub fn notice(&self) -> String {
+        self.view.ui.notice.as_str().to_owned()
     }
 
     pub fn pixels(&self) -> Vec<u8> {
@@ -191,6 +270,56 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn touch_button(sim: &mut Simulator, button: usize) {
+        let (x, y) = ui::BUTTONS[button];
+        sim.touch((x + ui::BUTTON_W / 2) as u16, (y + ui::BUTTON_H / 2) as u16);
+    }
+    #[test]
+    fn touch_create_save_send_stop_and_configure() {
+        let mut sim = Simulator::new();
+        touch_button(&mut sim, 2); // Memories
+        touch_button(&mut sim, 2); // Edit
+        touch_button(&mut sim, 1); // ABCDEF
+        touch_button(&mut sim, 5); // E
+        touch_button(&mut sim, 7); // Save
+        assert_eq!(sim.memory(0), "E");
+        assert_eq!(sim.view.ui.page, ui::Page::Memories);
+        touch_button(&mut sim, 6); // Arm
+        assert!(sim.view.armed);
+        touch_button(&mut sim, 3); // Send
+        sim.advance(1, 0);
+        assert!(sim.mark());
+        touch_button(&mut sim, 4); // Stop
+        assert!(!sim.mark());
+        assert!(!sim.view.armed);
+        sim.advance(500, 0);
+        touch_button(&mut sim, 0); // Home
+        touch_button(&mut sim, 1); // Speed
+        touch_button(&mut sim, 2); // +5
+        assert_eq!(sim.speed(), 25);
+        touch_button(&mut sim, 0);
+        touch_button(&mut sim, 3); // Setup
+        touch_button(&mut sim, 1);
+        assert!(sim.mode_a());
+        touch_button(&mut sim, 3);
+        assert!(sim.view.hid);
+    }
+    #[test]
+    fn touch_cannot_change_timing_or_arm_mid_character() {
+        let mut sim = Simulator::new();
+        touch_button(&mut sim, 1); // Speed
+        sim.advance(1, 1);
+        touch_button(&mut sim, 2);
+        assert_eq!(sim.speed(), 20);
+        assert!(!sim.notice().is_empty());
+        touch_button(&mut sim, 0);
+        touch_button(&mut sim, 6);
+        assert!(!sim.view.armed);
+        sim.advance(600, 0);
+        touch_button(&mut sim, 6);
+        assert!(sim.view.armed);
+    }
 
     #[test]
     fn paddles_decode_and_squeeze_modes_differ() {

@@ -2,9 +2,20 @@
 
 [Try the live simulator](https://aughey.github.io/rp-morse/) Â· [Build and deployment status](https://github.com/aughey/rp-morse/actions/workflows/pages.yml)
 
-Rust and Embassy iambic keyer firmware for the [Waveshare RP2040-Touch-LCD-1.28](https://www.waveshare.com/rp2040-touch-lcd-1.28.htm) (Amazon ASIN B0C4PM196G), with its circular 240 Ã— 240 GC9A01A display. It starts at 20 WPM in Iambic B, with radio keying and USB typing disabled. The round-screen layout shows speed, both sets of paddle contacts, the current element pattern, decoded text, and memory status. The offline browser simulator uses the same renderer. Touch input is not used by the keyer.
+Rust and Embassy iambic keyer firmware for the [Waveshare RP2040-Touch-LCD-1.28](https://www.waveshare.com/rp2040-touch-lcd-1.28.htm) (Amazon ASIN B0C4PM196G), with its circular 240 Ã— 240 GC9A01A display. It starts at 20 WPM in Iambic B, with radio keying and USB typing disabled. The round-screen layout shows speed, both sets of paddle contacts, the current element pattern, decoded text, and memory status. The offline browser simulator uses the same renderer. The CST816S touch controller drives perimeter menus on both the board and browser simulator.
 
 The async controller owns the key line and timestamps the Morse elements. The screen consumes snapshots and updates changed rows using SPI DMA. USB runs the serial control port and HID keyboard alongside the keyer. Four 48-character message slots are stored in two reserved sectors at the end of the first 2 MiB of flash, alternating slots for each verified write.
+
+## Touch controls
+
+Tap the buttons around the outside of the display. Each contact performs one action; lift your finger before tapping again.
+
+- **SPEED**: adjust 5–60 WPM with ±1, ±5, or the 20/25 WPM presets. Release paddles and wait for sending to finish before changing speed or mode.
+- **MEMORY**: NEXT/PREV selects one of four slots; EDIT opens the selected message. Choose a group, then a character. MORE switches to the remaining letters, digits, space, and punctuation. DELETE removes the last character. SAVE stores up to 48 characters in flash; CANCEL discards changes. Delete all characters and save to erase a slot. Editing and saving require TX off and an idle keyer.
+- **PLAY** sends the saved memory at the selected speed. With TX off it is practice playback; arm TX to key the radio interface. A paddle interrupts playback. **STOP** cancels sending and disarms TX.
+- **SETUP**: choose Iambic A/B, toggle USB keyboard typing (HID), arm/disarm TX, or clear decoded text. TX and HID also have shortcuts on the home screen. HOME returns to the main display.
+
+The memory screen shows the slot, TX state, and playback state. The editor shows the character count. The browser display accepts mouse or touch input and saves edited memories in browser storage; its TX/HID indicators model configuration without driving hardware or typing into other applications.
 
 ## Pin assignments
 
@@ -16,6 +27,7 @@ GPIO numbers below are RP2040 GPIO numbers for the RP2040-Touch-LCD-1.28. The di
 | Radio key output | GP26 | Active-high control **into a separate keying interface**. |
 | Optional memory button | GP27 | Momentary contact to board GND. Tap to play or cancel. Hold for 600 ms and release to select the next slot. |
 | LCD via SPI1 | GP8 DC, GP9 CS, GP10 SCK, GP11 MOSI, GP13 reset | Onboard GC9A01A, 16 MHz SPI. GP12 is LCD MISO, held as an input; the firmware only writes to the LCD. |
+| Touch via I2C1 | GP6 SDA, GP7 SCL, GP22 reset | Onboard CST816S at address 0x15. GP21 interrupt is unused; coordinates are polled asynchronously. |
 | LCD backlight | GP25 | Enabled automatically. No build feature is needed. |
 
 This build targets the touch Waveshare board. Its GP13 reset wiring differs from the non-touch RP2040-LCD-1.28's GP12 reset. A non-touch factory demo is not a valid display test for this board.

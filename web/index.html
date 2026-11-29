@@ -24,7 +24,7 @@
     th { color: #9ce9b8; }
     .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
     .display { padding: 24px 0 32px; display: grid; place-items: center; background: #18251d; border: 1px solid #2e4436; border-radius: 20px; }
-    canvas { width: min(288px, 75vw); height: auto; aspect-ratio: 1; border-radius: 50%; image-rendering: pixelated; box-shadow: 0 0 0 10px #090e0b, 0 16px 35px #0008; }
+    canvas { width: min(360px, 75vw); height: auto; aspect-ratio: 1; border-radius: 50%; image-rendering: pixelated; box-shadow: 0 0 0 10px #090e0b, 0 16px 35px #0008; touch-action: none; user-select: none; cursor: pointer; }
     .caption { margin-top: 30px; color: #839b8b; font-size: 12px; letter-spacing: 2px; }
     .paddles { display: flex; gap: 12px; margin-top: 24px; }
     button, select, input { font: inherit; border-radius: 8px; border: 1px solid #3c5745; background: #1d3024; color: #edf6ef; padding: 12px; }
@@ -55,7 +55,7 @@
     <section aria-label="Device display and paddles">
       <div class="display"><canvas id="screen" width="240" height="240" aria-label="Waveshare circular 240 by 240 device display"></canvas><span class="caption">1.28″ ROUND LCD · 240 × 240</span></div>
       <div class="paddles"><button class="paddle" id="dit">Dit · ←</button><button class="paddle" id="dah">Dah · →</button></div>
-      <p class="hint">Hold a paddle or use the arrow keys. Hold both to squeeze. Escape stops playback.</p>
+      <p class="hint">Tap the display's perimeter buttons for speed, memories, and settings. In the editor, choose a character group, then a letter; MORE opens digits, space, and punctuation. Hold a paddle or use the arrow keys. Escape stops playback.</p>
     </section>
     <section aria-label="Keyer controls">
       <div class="settings"><label>Speed · WPM<input id="speed" type="number" min="5" max="60" value="20"></label><label>Iambic mode<select id="mode"><option value="b">B</option><option value="a">A</option></select></label></div>

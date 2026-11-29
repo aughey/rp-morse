@@ -1,22 +1,20 @@
-use crate::morse::{DAH, DIT, Mode};
+use crate::morse::Mode;
+use crate::ui::{self, Page};
 use core::{convert::Infallible, fmt::Write as _};
 use embedded_graphics::{
-    mono_font::{
-        MonoFont, MonoTextStyle,
-        ascii::{FONT_6X10, FONT_7X13, FONT_10X20},
-    },
+    mono_font::{MonoFont, MonoTextStyle, ascii::FONT_6X10},
     pixelcolor::{Rgb565, raw::ToBytes},
     prelude::*,
     text::{Alignment, Baseline, Text, TextStyleBuilder},
 };
 use heapless::String;
 
-pub const WIDTH: usize = 192;
+pub const WIDTH: usize = 240;
 pub const HEIGHT: usize = 24;
 pub const PANEL_SIZE: usize = 240;
-pub const ROW_COUNT: usize = 9;
+pub const ROW_COUNT: usize = 10;
 pub const LEFT: usize = (PANEL_SIZE - WIDTH) / 2;
-pub const TOP: usize = 12;
+pub const TOP: usize = 0;
 
 pub const fn row_y(index: usize) -> usize {
     TOP + index * HEIGHT
@@ -29,6 +27,8 @@ const MUTED: Rgb565 = Rgb565::new(17, 38, 23);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct View {
+    pub ui: crate::ui::Ui,
+    pub memories: crate::memory::Slots,
     pub wpm: u8,
     pub mode: Mode,
     pub physical: u8,
@@ -45,6 +45,8 @@ pub struct View {
 impl View {
     pub fn new() -> Self {
         Self {
+            ui: crate::ui::Ui::new(),
+            memories: [crate::memory::Message::EMPTY; crate::memory::SLOTS],
             wpm: 20,
             mode: Mode::B,
             physical: 0,
@@ -88,9 +90,11 @@ impl OriginDimensions for Band {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Line {
     pub text: String<32>,
     pub color: Rgb565,
+    pub buttons: [String<9>; 8],
 }
 
 impl Line {
@@ -100,78 +104,135 @@ impl Line {
         Self {
             text: formatted,
             color,
+            buttons: core::array::from_fn(|_| String::new()),
         }
     }
 }
 
 pub fn rows(view: &View) -> [Line; ROW_COUNT] {
-    let physical = contacts(view.physical);
-    let simulated = contacts(view.virtual_paddle);
-    let split = view.decoded.len().saturating_sub(16);
-    let mark = if view.mark { "KEY DOWN" } else { "KEY UP" };
-    [
-        Line::new(format_args!("RP MORSE"), GREEN),
-        Line::new(
+    let mut lines = core::array::from_fn(|_| Line::new(format_args!(""), WHITE));
+    let title = match view.ui.page {
+        Page::Home => "RP MORSE",
+        Page::Speed => "SPEED",
+        Page::Memories => "MEMORIES",
+        Page::Settings => "SETTINGS",
+        Page::Edit => "EDIT MEMORY",
+    };
+    lines[3] = Line::new(format_args!("{}", title), GREEN);
+    if view.ui.page == Page::Memories {
+        lines[3] = Line::new(
             format_args!(
-                "{} WPM  IAMBIC {}",
-                view.wpm,
-                if view.mode == Mode::A { "A" } else { "B" }
-            ),
-            WHITE,
-        ),
-        Line::new(
-            format_args!(
-                "TX {}   HID {}",
-                if view.armed { "ARMED" } else { "SAFE" },
-                if view.hid { "ON" } else { "OFF" }
-            ),
-            if view.armed { RED } else { MUTED },
-        ),
-        Line::new(
-            format_args!("PADDLE  {} {}", physical.0, physical.1),
-            if view.physical != 0 { GREEN } else { MUTED },
-        ),
-        Line::new(
-            format_args!("VIRTUAL {} {}", simulated.0, simulated.1),
-            if view.virtual_paddle != 0 {
-                AMBER
-            } else {
-                MUTED
-            },
-        ),
-        Line::new(
-            format_args!(
-                "M{} {}  {}",
+                "M{} TX {} {}",
                 view.slot + 1,
-                if view.playing { "PLAY" } else { mark },
-                view.pending
+                if view.armed { "ON" } else { "OFF" },
+                if view.playing { "PLAY" } else { "" }
             ),
-            if view.mark || view.playing {
-                AMBER
-            } else {
-                MUTED
-            },
+            if view.armed { RED } else { GREEN },
+        );
+    } else if view.ui.page == Page::Edit {
+        lines[3] = Line::new(
+            format_args!(
+                "M{} EDIT {}/48",
+                view.ui.editing_slot + 1,
+                view.ui.draft.len()
+            ),
+            GREEN,
+        );
+    } else if view.ui.page == Page::Home && (view.mark || view.playing || view.physical != 0) {
+        lines[3] = Line::new(
+            format_args!(
+                "{} PADDLE {}{}",
+                if view.playing {
+                    "PLAY"
+                } else if view.mark {
+                    "KEY"
+                } else {
+                    "UP"
+                },
+                if view.physical & 1 != 0 { "." } else { "" },
+                if view.physical & 2 != 0 { "-" } else { "" }
+            ),
+            AMBER,
+        );
+    }
+    lines[4] = Line::new(
+        format_args!(
+            "{} WPM  {}  M{}",
+            view.wpm,
+            if view.mode == Mode::A { "A" } else { "B" },
+            view.slot + 1
         ),
-        Line::new(format_args!("{}", &view.decoded[..split]), WHITE),
-        Line::new(format_args!("{}", &view.decoded[split..]), GREEN),
-        Line::new(format_args!("RP2040 TOUCH 1.28"), MUTED),
-    ]
-}
-
-fn contacts(mask: u8) -> (&'static str, &'static str) {
-    (
-        if mask & DIT != 0 { "DIT" } else { "---" },
-        if mask & DAH != 0 { "DAH" } else { "---" },
-    )
+        WHITE,
+    );
+    lines[5] = Line::new(
+        format_args!(
+            "TX {} HID {}",
+            if view.armed { "ON" } else { "OFF" },
+            if view.hid { "ON" } else { "OFF" }
+        ),
+        if view.armed { RED } else { MUTED },
+    );
+    lines[6] = Line::new(
+        format_args!(
+            "{} {}",
+            if view.playing {
+                "PLAY"
+            } else if view.mark {
+                "KEY"
+            } else {
+                ""
+            },
+            view.pending
+        ),
+        AMBER,
+    );
+    let text = if view.ui.page == Page::Edit {
+        view.ui.draft.as_str()
+    } else if view.ui.page == Page::Memories {
+        view.memories[view.slot].text()
+    } else {
+        view.decoded.as_str()
+    };
+    // Three centered, 16-character lines leave the perimeter clear.
+    if matches!(view.ui.page, Page::Edit | Page::Memories) {
+        for i in 0..3 {
+            let start = (i * 16).min(text.len());
+            let end = (start + 16).min(text.len());
+            lines[4 + i] = Line::new(format_args!("{}", &text[start..end]), WHITE);
+        }
+        if text.is_empty() {
+            lines[4] = Line::new(format_args!("(empty M{})", view.slot + 1), MUTED);
+        }
+    } else if !view.pending.is_empty() {
+        lines[6] = Line::new(format_args!("{}", view.pending), AMBER);
+    } else if !text.is_empty() {
+        lines[6] = Line::new(
+            format_args!("{}", &text[text.len().saturating_sub(16)..]),
+            GREEN,
+        );
+    }
+    if !view.ui.notice.is_empty() {
+        // Notices replace center content, with enough room for controller errors.
+        for i in 0..3 {
+            let start = (i * 16).min(view.ui.notice.len());
+            let end = (start + 16).min(view.ui.notice.len());
+            lines[4 + i] = Line::new(format_args!("{}", &view.ui.notice[start..end]), AMBER);
+        }
+    }
+    let labels = ui::labels(view);
+    for (i, line) in lines.iter_mut().enumerate() {
+        for (b, &(_, y)) in ui::BUTTONS.iter().enumerate() {
+            if y < (row_y(i) + HEIGHT) as i32 && y + ui::BUTTON_H > row_y(i) as i32 {
+                line.buttons[b] = labels[b].clone();
+            }
+        }
+    }
+    lines
 }
 
 pub fn draw_line(band: &mut Band, line: &Line, i: usize) {
     band.pixels.fill(0);
-    let font: &MonoFont<'_> = match i {
-        0 | 8 => &FONT_6X10,
-        1 | 6 | 7 => &FONT_10X20,
-        _ => &FONT_7X13,
-    };
+    let font: &MonoFont<'_> = &FONT_6X10;
     let style = MonoTextStyle::new(font, line.color);
     let glyph_y = (HEIGHT as i32 - font.character_size.height as i32) / 2;
     let text_style = TextStyleBuilder::new()
@@ -185,6 +246,33 @@ pub fn draw_line(band: &mut Band, line: &Line, i: usize) {
         text_style,
     )
     .draw(band);
+    for (b, label) in line.buttons.iter().enumerate() {
+        if label.is_empty() {
+            continue;
+        }
+        let (x, y) = ui::BUTTONS[b];
+        let local_y = y - row_y(i) as i32;
+        use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
+        let _ = Rectangle::new(
+            Point::new(x, local_y),
+            Size::new(ui::BUTTON_W as u32, ui::BUTTON_H as u32),
+        )
+        .into_styled(
+            PrimitiveStyleBuilder::new()
+                .fill_color(Rgb565::new(2, 12, 8))
+                .stroke_color(MUTED)
+                .stroke_width(1)
+                .build(),
+        )
+        .draw(band);
+        let _ = Text::with_text_style(
+            label,
+            Point::new(x + ui::BUTTON_W / 2, local_y + 10),
+            MonoTextStyle::new(font, if label == "STOP" { RED } else { GREEN }),
+            text_style,
+        )
+        .draw(band);
+    }
     // Match the physical circular aperture in both the firmware and simulator.
     for (n, pixel) in band.pixels.chunks_exact_mut(2).enumerate() {
         let x = (LEFT + n % WIDTH) as i32 * 2 - (PANEL_SIZE as i32 - 1);

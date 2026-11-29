@@ -74,6 +74,37 @@ function start() {
     speed = Number($('speed').value); mode = $('mode').value;
   });
   let speed = 20, mode = 'b';
+  // The circular display uses the same hit boxes and menus as the board.
+  let screenPointer = null;
+  $('screen').addEventListener('pointerdown', event => {
+    if (screenPointer !== null) return;
+    event.preventDefault(); soundReady();
+    screenPointer = event.pointerId;
+    $('screen').setPointerCapture(event.pointerId);
+    const rect = $('screen').getBoundingClientRect();
+    sim.touch(Math.floor((event.clientX - rect.left) * 240 / rect.width),
+      Math.floor((event.clientY - rect.top) * 240 / rect.height));
+    speed = sim.speed(); mode = sim.mode_a() ? 'a' : 'b';
+    $('speed').value = speed; $('mode').value = mode;
+    const slot = sim.selected_slot();
+    if (Number($('slot').value) !== slot) {
+      $('slot').value = slot; $('message').value = sim.memory(slot);
+    }
+    const updated = messages.map((_, index) => sim.memory(index));
+    if (updated.some((text, index) => text !== messages[index])) {
+      messages = updated;
+      $('message').value = messages[slot];
+      try { localStorage.setItem('rp-morse-memories', JSON.stringify(messages)); }
+      catch { report('Memory saved for this session; browser storage is unavailable.'); }
+    }
+    if (sim.notice()) report(sim.notice());
+    previousDisplay = '';
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    $('screen').addEventListener(type, event => {
+      if (screenPointer === event.pointerId) screenPointer = null;
+    });
+  }
   $('slot').addEventListener('change', () => { $('message').value = messages[Number($('slot').value)]; });
   $('save').addEventListener('click', () => {
     try {

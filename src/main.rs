@@ -6,6 +6,8 @@ mod controller;
 #[cfg(target_os = "none")]
 mod screen;
 #[cfg(target_os = "none")]
+mod touch;
+#[cfg(target_os = "none")]
 mod usb;
 
 #[cfg(not(target_os = "none"))]
@@ -14,16 +16,17 @@ fn main() {
 }
 
 #[cfg(target_os = "none")]
-use embassy_futures::join::join3;
+use embassy_futures::join::{join, join3};
 #[cfg(target_os = "none")]
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 #[cfg(target_os = "none")]
-use embassy_rp::{bind_interrupts, dma, peripherals, spi, usb as rp_usb};
+use embassy_rp::{bind_interrupts, dma, i2c, peripherals, spi, usb as rp_usb};
 
 #[cfg(target_os = "none")]
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => rp_usb::InterruptHandler<peripherals::USB>;
     DMA_IRQ_0 => dma::InterruptHandler<peripherals::DMA_CH0>;
+    I2C1_IRQ => i2c::InterruptHandler<peripherals::I2C1>;
 });
 
 #[cfg(target_os = "none")]
@@ -48,12 +51,14 @@ async fn main(_spawner: embassy_executor::Spawner) {
         Output::new(p.PIN_13, Level::High),
     );
     let _backlight = Output::new(p.PIN_25, Level::High);
+    let touch_bus = i2c::I2c::new_async(p.I2C1, p.PIN_7, p.PIN_6, Irqs, i2c::Config::default());
+    let touch_reset = Output::new(p.PIN_22, Level::High);
 
     let watchdog = embassy_rp::watchdog::Watchdog::new(p.WATCHDOG);
     let driver = rp_usb::Driver::new(p.USB, Irqs);
     join3(
         controller::run(dit, dah, memory_button, key, flash, watchdog),
-        screen::run(display),
+        join(screen::run(display), touch::run(touch_bus, touch_reset)),
         usb::run(driver),
     )
     .await;

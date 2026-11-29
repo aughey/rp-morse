@@ -20,6 +20,7 @@ use rp_morse::{
 type Local = CriticalSectionRawMutex;
 type Reply = String<128>;
 pub static COMMANDS: Channel<Local, Command, 1> = Channel::new();
+pub static TOUCH: Channel<Local, (u16, u16), 4> = Channel::new();
 pub static REPLIES: Signal<Local, Reply> = Signal::new();
 pub static SCREEN: Signal<Local, View> = Signal::new();
 pub static KEYBOARD: Channel<Local, Keystroke, 16> = Channel::new();
@@ -143,6 +144,7 @@ pub async fn run(
 ) {
     let mut memories = Memories::load(&mut flash);
     let mut view = View::new();
+    view.memories = memories.slots;
     let mut previous = None;
     let mut keyer = Keyer::new();
     let mut decoder = Decoder::default();
@@ -175,7 +177,16 @@ pub async fn run(
             && view.virtual_paddle == 0
             && !view.mark
             && handoff.is_none();
-        if let Ok(command) = COMMANDS.try_receive() {
+        // Keep touch responses separate from USB replies; a touch must never
+        // satisfy a serial client's pending command.
+        let touch = TOUCH.try_receive().ok();
+        let touch_command = touch.and_then(|(x, y)| rp_morse::ui::tap(&mut view, x, y));
+        let serial_command = if touch.is_none() {
+            COMMANDS.try_receive().ok()
+        } else {
+            None
+        };
+        if let Some(command) = touch_command.or(serial_command) {
             let mut reply = Reply::new();
             let result = match command {
                 Command::Status => {
@@ -191,11 +202,11 @@ pub async fn run(
                     );
                     ""
                 }
-                Command::Speed(wpm) if idle => {
+                Command::Speed(wpm) if idle && !decoder.in_character() => {
                     view.wpm = wpm;
                     "OK"
                 }
-                Command::Mode(mode) if idle => {
+                Command::Mode(mode) if idle && !decoder.in_character() => {
                     view.mode = mode;
                     "OK"
                 }
@@ -237,6 +248,7 @@ pub async fn run(
                 }
                 Command::Store(slot, message) if idle && !view.armed => {
                     if memories.save(&mut flash, slot, message) {
+                        view.memories = memories.slots;
                         "OK saved"
                     } else {
                         "ERR flash write"
@@ -265,7 +277,22 @@ pub async fn run(
                 _ => "ERR keyer busy",
             };
             let _ = reply.push_str(result);
-            REPLIES.signal(reply);
+            if touch_command.is_some() {
+                if matches!(command, Command::Store(..)) && result == "OK saved" {
+                    view.slot = view.ui.editing_slot;
+                    view.ui.saved();
+                } else if result.starts_with("ERR") {
+                    view.ui.feedback(match result {
+                        "ERR keyer busy" => "Release paddles; wait",
+                        "ERR release paddles, stop playback and turn TX off" => {
+                            "Stop; TX off to save"
+                        }
+                        _ => result,
+                    });
+                }
+            } else {
+                REPLIES.signal(reply);
+            }
         }
 
         if button_filter.sample(now, button.is_low(), 12_000) {

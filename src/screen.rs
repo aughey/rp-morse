@@ -236,10 +236,7 @@ pub async fn run(mut display: Display) {
                 let lines = rows(&view);
                 let mut failed = false;
                 for (i, line) in lines.iter().enumerate() {
-                    if previous
-                        .as_ref()
-                        .is_some_and(|p| p[i].text == line.text && p[i].color == line.color)
-                    {
+                    if previous.as_ref().is_some_and(|p| p[i] == *line) {
                         continue;
                     }
                     draw_line(&mut band, line, i);
