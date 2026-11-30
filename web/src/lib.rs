@@ -2,7 +2,7 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use rp_morse::{
     display::{Band, HEIGHT, LEFT, PANEL_SIZE, View, WIDTH, draw_line, row_y, rows},
     memory::{Message, SLOTS},
-    morse::{Decoder, Edge, Keyer, Mode, Playback, dit_micros},
+    morse::{Decoder, Edge, Keyer, Mode, Playback, dit_micros, spacing_micros},
     protocol::Command,
     ui,
 };
@@ -49,8 +49,13 @@ impl Simulator {
             if let Some(byte) = self.decoder.tick(self.now) {
                 self.emit(byte);
             }
+            let spacing = if self.playback.is_some() {
+                spacing_micros(self.view.wpm, self.view.spacing_wpm)
+            } else {
+                unit
+            };
             let edge = if let Some(player) = self.playback.as_mut() {
-                let edge = player.tick(self.now, unit);
+                let edge = player.tick_with_spacing(self.now, unit, spacing);
                 if player.done() {
                     self.playback = None;
                 }
@@ -62,7 +67,10 @@ impl Simulator {
             };
             if let Some(edge) = edge {
                 self.view.mark = matches!(edge, Edge::Down(_));
-                if self.decoder.edge(self.now, &edge, unit) {
+                if self
+                    .decoder
+                    .edge_with_spacing(self.now, &edge, unit, spacing)
+                {
                     self.emit(b' ');
                 }
             }
@@ -84,9 +92,26 @@ impl Simulator {
                 "Release paddles and wait for the character to finish",
             ));
         }
-        self.view.wpm = wpm;
+        self.view.set_speed(wpm);
         self.view.mode = if mode_a { Mode::A } else { Mode::B };
         Ok(())
+    }
+
+    pub fn configure_spacing(&mut self, wpm: u8) -> Result<(), JsValue> {
+        if !(5..=self.view.wpm).contains(&wpm) {
+            return Err(JsValue::from_str(
+                "Spacing must be 5 WPM up to character speed",
+            ));
+        }
+        if !self.idle() {
+            return Err(JsValue::from_str("Release paddles and wait"));
+        }
+        self.view.spacing_wpm = wpm;
+        Ok(())
+    }
+
+    pub fn spacing_speed(&self) -> u8 {
+        self.view.spacing_wpm
     }
 
     pub fn store(&mut self, slot: usize, text: &str) -> Result<String, JsValue> {
@@ -157,7 +182,11 @@ impl Simulator {
                 ""
             }
             Command::Speed(wpm) if idle => {
-                self.view.wpm = wpm;
+                self.view.set_speed(wpm);
+                ""
+            }
+            Command::Spacing(wpm) if idle && wpm <= self.view.wpm => {
+                self.view.spacing_wpm = wpm;
                 ""
             }
             Command::Mode(mode) if idle => {
@@ -185,6 +214,7 @@ impl Simulator {
                 if self.view.memories[slot] == Message::EMPTY {
                     "ERR empty memory"
                 } else {
+                    self.view.slot = slot;
                     self.playback = Some(Playback::new(self.view.memories[slot], self.now));
                     self.view.playing = true;
                     ""
@@ -275,6 +305,33 @@ mod tests {
         let (x, y) = ui::BUTTONS[button];
         sim.touch((x + ui::BUTTON_W / 2) as u16, (y + ui::BUTTON_H / 2) as u16);
     }
+    #[test]
+    fn operate_plays_three_independent_memories_with_farnsworth() {
+        let mut sim = Simulator::new();
+        for (slot, text) in ["EE E", "TT T", "AA A"].iter().enumerate() {
+            sim.store(slot, text).unwrap();
+        }
+        sim.configure_spacing(5).unwrap();
+        touch_button(&mut sim, 4);
+        touch_button(&mut sim, 1);
+        assert_eq!(sim.speed(), 23);
+        assert_eq!(sim.spacing_speed(), 5);
+        touch_button(&mut sim, 6);
+        assert_eq!(sim.speed(), 20);
+        for (button, slot, text) in [(2, 0, "EE E"), (3, 1, "TT T"), (5, 2, "AA A")] {
+            touch_button(&mut sim, button);
+            assert_eq!(sim.selected_slot(), slot);
+            for _ in 0..12 {
+                sim.advance(1000, 0);
+            }
+            assert!(sim.decoded().ends_with(text));
+            assert!(!sim.view.playing);
+            touch_button(&mut sim, 4);
+            assert!(!sim.mark());
+            sim.advance(1, 0);
+        }
+    }
+
     #[test]
     fn touch_create_save_send_stop_and_configure() {
         let mut sim = Simulator::new();

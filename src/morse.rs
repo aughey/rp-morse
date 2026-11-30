@@ -48,6 +48,13 @@ pub const fn dit_micros(wpm: u8) -> u64 {
     1_200_000 / wpm as u64
 }
 
+/// PARIS has 31 character units and 19 spacing units (ARRL Farnsworth timing).
+pub fn spacing_micros(character_wpm: u8, spacing_wpm: u8) -> u64 {
+    let c = u64::from(character_wpm.clamp(5, 60));
+    let s = u64::from(spacing_wpm.clamp(5, character_wpm.clamp(5, 60)));
+    (60_000_000 * c - 37_200_000 * s) / (19 * s * c)
+}
+
 enum Phase {
     Idle,
     Mark(u64),
@@ -206,6 +213,7 @@ pub struct Decoder {
     length: usize,
     mark_end: Option<u64>,
     unit: u64,
+    word_unit: u64,
 }
 
 impl Decoder {
@@ -233,6 +241,10 @@ impl Decoder {
     // Call tick first so a new edge at the exact character boundary can never join
     // the previous letter. Insert a space only when another word actually starts.
     pub fn edge(&mut self, now: u64, edge: &Edge, unit: u64) -> bool {
+        self.edge_with_spacing(now, edge, unit, unit)
+    }
+
+    pub fn edge_with_spacing(&mut self, now: u64, edge: &Edge, unit: u64, spacing: u64) -> bool {
         match edge {
             Edge::Up => {
                 self.mark_end = Some(now);
@@ -242,8 +254,9 @@ impl Decoder {
                 let word_gap = self
                     .mark_end
                     .take()
-                    .is_some_and(|end| now >= end + 7 * self.unit);
+                    .is_some_and(|end| now >= end + 7 * self.word_unit);
                 self.unit = unit;
+                self.word_unit = spacing;
                 if let Some(symbol) = self.symbols.get_mut(self.length) {
                     *symbol = element.symbol();
                 }
@@ -278,16 +291,20 @@ impl Playback {
     }
 
     pub fn tick(&mut self, now: u64, unit: u64) -> Option<Edge> {
+        self.tick_with_spacing(now, unit, unit)
+    }
+
+    pub fn tick_with_spacing(&mut self, now: u64, unit: u64, spacing: u64) -> Option<Edge> {
         match self.phase {
             Phase::Mark(end) if now >= end => {
                 let gap = if !self.symbols.is_empty() {
-                    1
+                    unit
                 } else if self.message.bytes().get(self.position) == Some(&b' ') {
-                    7
+                    7 * spacing
                 } else {
-                    3
+                    3 * spacing
                 };
-                self.phase = Phase::Gap(now + gap * unit);
+                self.phase = Phase::Gap(now + gap);
                 return Some(Edge::Up);
             }
             Phase::Gap(end) if now >= end => {}
@@ -319,6 +336,46 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn farnsworth_preserves_marks_and_element_gaps_and_decodes_words() {
+        let unit = dit_micros(20);
+        let spacing = spacing_micros(20, 5);
+        assert_eq!(unit, 60_000);
+        assert_eq!(spacing, 533_684);
+        assert_eq!(spacing_micros(20, 20), unit);
+        let mut playback = Playback::new(crate::memory::Message::from_text("IE E").unwrap(), 0);
+        let mut decoder = Decoder::default();
+        let mut text = std::vec::Vec::new();
+        let mut edges = std::vec::Vec::new();
+        for now in (0..8_000_000).step_by(1_000) {
+            if let Some(ch) = decoder.tick(now) {
+                text.push(ch);
+            }
+            if let Some(edge) = playback.tick_with_spacing(now, unit, spacing) {
+                if decoder.edge_with_spacing(now, &edge, unit, spacing) {
+                    text.push(b' ');
+                }
+                edges.push((now, edge));
+            }
+        }
+        assert_eq!(text, b"IE E");
+        assert_eq!(
+            edges.iter().map(|e| e.0).collect::<std::vec::Vec<_>>(),
+            [
+                0, 60_000, 120_000, 180_000, 1_782_000, 1_842_000, 5_578_000, 5_638_000
+            ]
+        );
+        assert!(playback.done());
+        for c in 5..=60 {
+            for s in 5..=c {
+                let spacing = spacing_micros(c, s);
+                // A PARIS word must take 60/s seconds (integer rounding < 50 us).
+                let total = 31 * dit_micros(c) + 19 * spacing;
+                assert!(total.abs_diff(60_000_000 / u64::from(s)) < 50);
+            }
+        }
+    }
 
     #[test]
     fn squeeze_release_distinguishes_a_and_b() {

@@ -6,6 +6,8 @@ use heapless::String;
 pub enum Page {
     Home,
     Speed,
+    Spacing,
+    Operate,
     Memories,
     Settings,
     Edit,
@@ -42,7 +44,7 @@ impl Ui {
     }
 }
 
-// Clockwise from twelve o'clock. Every rectangle fits inside the round aperture.
+// Label positions, clockwise from twelve o'clock. Touch targets are radial slices.
 pub const BUTTONS: [(i32, i32); 8] = [
     (91, 8),
     (154, 39),
@@ -65,18 +67,34 @@ pub fn hit(x: u16, y: u16) -> Option<usize> {
     if (2 * x - 239).pow(2) + (2 * y - 239).pow(2) >= 240 * 240 {
         return None;
     }
-    BUTTONS
-        .iter()
-        .position(|&(bx, by)| x >= bx && x < bx + BUTTON_W && y >= by && y < by + BUTTON_H)
+    let (dx, dy) = (2 * x - 239, 2 * y - 239);
+    if dx * dx + dy * dy < 136 * 136 {
+        return None;
+    }
+    let (ax, ay) = (dx.abs(), dy.abs());
+    Some(if ax * 1000 < ay * 414 {
+        if dy < 0 { 0 } else { 4 }
+    } else if ay * 1000 < ax * 414 {
+        if dx > 0 { 2 } else { 6 }
+    } else {
+        match (dx > 0, dy > 0) {
+            (true, false) => 1,
+            (true, true) => 3,
+            (false, true) => 5,
+            (false, false) => 7,
+        }
+    })
 }
 
 pub fn labels(view: &View) -> [String<9>; 8] {
     let mut result = core::array::from_fn(|_| String::new());
     let text = match view.ui.page {
         Page::Home => [
-            "STOP", "SPEED", "MEMORY", "SETUP", "CLEAR", "PLAY", "TX", "HID",
+            "STOP", "SPEED", "MEMORY", "SETUP", "OPERATE", "PLAY", "TX", "HID",
         ],
-        Page::Speed => ["HOME", "+1", "+5", "25 WPM", "STOP", "20 WPM", "-5", "-1"],
+        Page::Speed => ["HOME", "+1", "+5", "SPACING", "STOP", "20 WPM", "-5", "-1"],
+        Page::Spacing => ["SPEED", "+1", "+5", "MATCH", "STOP", "10 WPM", "-5", "-1"],
+        Page::Operate => ["HOME", "+3", "M1", "M2", "STOP", "M3", "-3", "TX"],
         Page::Memories => [
             "HOME", "NEXT", "EDIT", "PLAY", "STOP", "PREV", "TX", "SETUP",
         ],
@@ -139,7 +157,10 @@ pub fn tap(view: &mut View, x: u16, y: u16) -> Option<Command> {
                 view.ui.page = Page::Settings;
                 None
             }
-            4 => Some(Command::Clear),
+            4 => {
+                view.ui.page = Page::Operate;
+                None
+            }
             5 => Some(Command::Play(view.slot)),
             6 => Some(Command::Tx(!view.armed)),
             _ => Some(Command::Hid(!view.hid)),
@@ -150,6 +171,10 @@ pub fn tap(view: &mut View, x: u16, y: u16) -> Option<Command> {
                 None
             }
             4 => Some(Command::Stop),
+            3 => {
+                view.ui.page = Page::Spacing;
+                None
+            }
             _ => Some(Command::Speed(match b {
                 1 => view.wpm.saturating_add(1).min(60),
                 2 => view.wpm.saturating_add(5).min(60),
@@ -158,6 +183,34 @@ pub fn tap(view: &mut View, x: u16, y: u16) -> Option<Command> {
                 6 => view.wpm.saturating_sub(5).max(5),
                 _ => view.wpm.saturating_sub(1).max(5),
             })),
+        },
+        Page::Spacing => match b {
+            0 => {
+                view.ui.page = Page::Speed;
+                None
+            }
+            4 => Some(Command::Stop),
+            _ => Some(Command::Spacing(match b {
+                1 => view.spacing_wpm.saturating_add(1).min(view.wpm),
+                2 => view.spacing_wpm.saturating_add(5).min(view.wpm),
+                3 => view.wpm,
+                5 => 10.min(view.wpm),
+                6 => view.spacing_wpm.saturating_sub(5).max(5),
+                _ => view.spacing_wpm.saturating_sub(1).max(5),
+            })),
+        },
+        Page::Operate => match b {
+            0 => {
+                view.ui.page = Page::Home;
+                None
+            }
+            1 => Some(Command::Speed(view.wpm.saturating_add(3).min(60))),
+            2 => Some(Command::Play(0)),
+            3 => Some(Command::Play(1)),
+            4 => Some(Command::Stop),
+            5 => Some(Command::Play(2)),
+            6 => Some(Command::Speed(view.wpm.saturating_sub(3).max(5))),
+            _ => Some(Command::Tx(!view.armed)),
         },
         Page::Memories => match b {
             0 => {
@@ -265,19 +318,40 @@ mod tests {
         press(view, index % 6 + 1);
     }
     #[test]
-    fn all_buttons_fit_round_display_and_center_is_not_a_button() {
+    fn radial_slices_cover_outer_ring_and_leave_center_clear() {
         assert_eq!(hit(120, 120), None);
         assert_eq!(hit(0, 0), None);
-        for (i, &(x, y)) in BUTTONS.iter().enumerate() {
-            for (dx, dy) in [
-                (0, 0),
-                (BUTTON_W - 1, 0),
-                (0, BUTTON_H - 1),
-                (BUTTON_W - 1, BUTTON_H - 1),
-            ] {
-                assert_eq!(hit((x + dx) as u16, (y + dy) as u16), Some(i));
+        assert_eq!(hit(240, 120), None);
+        // Across the entire ring, every in-aperture point has an action.
+        for y in 0..240u16 {
+            for x in 0..240u16 {
+                let r2 = (2 * i32::from(x) - 239).pow(2) + (2 * i32::from(y) - 239).pow(2);
+                assert_eq!(hit(x, y).is_some(), (136 * 136..240 * 240).contains(&r2));
             }
         }
+        for (i, &(x, y)) in BUTTONS.iter().enumerate() {
+            assert_eq!(hit((x + 27) as u16, (y + 15) as u16), Some(i));
+        }
+        // Outside the old label rectangles, both edges of the north slice work.
+        assert_eq!(hit(88, 20), Some(0));
+        assert_eq!(hit(150, 20), Some(0));
+        assert_eq!(hit(120, 45), Some(0));
+    }
+    #[test]
+    fn operate_exposes_three_memories_and_three_wpm_steps() {
+        let mut view = View::new();
+        press(&mut view, 4);
+        assert_eq!(view.ui.page, Page::Operate);
+        for (button, slot) in [(2, 0), (3, 1), (5, 2)] {
+            assert_eq!(press(&mut view, button), Some(Command::Play(slot)));
+        }
+        assert_eq!(press(&mut view, 1), Some(Command::Speed(23)));
+        assert_eq!(press(&mut view, 6), Some(Command::Speed(17)));
+        view.wpm = 59;
+        assert_eq!(press(&mut view, 1), Some(Command::Speed(60)));
+        view.wpm = 6;
+        assert_eq!(press(&mut view, 6), Some(Command::Speed(5)));
+        assert_eq!(press(&mut view, 4), Some(Command::Stop));
     }
     #[test]
     fn editor_can_enter_every_supported_character_and_cancel_without_saving() {

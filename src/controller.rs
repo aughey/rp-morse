@@ -13,7 +13,7 @@ use embassy_time::{Duration, Instant, Ticker};
 use heapless::String;
 use rp_morse::{
     memory::{Message, PAGE, SLOTS, Slots, decode_page, encode_page, sequence_is_newer},
-    morse::{DAH, DIT, Decoder, Edge, Keyer, Playback, dit_micros},
+    morse::{DAH, DIT, Decoder, Edge, Keyer, Playback, dit_micros, spacing_micros},
     protocol::Command,
 };
 
@@ -192,8 +192,9 @@ pub async fn run(
                 Command::Status => {
                     let _ = write!(
                         reply,
-                        "{} WPM Iambic {:?}, TX {}, HID {}, M{}{}",
+                        "C{} S{} WPM Iambic {:?}, TX {}, HID {}, M{}{}",
                         view.wpm,
+                        view.spacing_wpm,
                         view.mode,
                         on_off(view.armed),
                         on_off(view.hid),
@@ -203,8 +204,16 @@ pub async fn run(
                     ""
                 }
                 Command::Speed(wpm) if idle && !decoder.in_character() => {
-                    view.wpm = wpm;
+                    view.set_speed(wpm);
                     "OK"
+                }
+                Command::Spacing(wpm) if idle && !decoder.in_character() => {
+                    if wpm > view.wpm {
+                        "ERR spacing exceeds character speed"
+                    } else {
+                        view.spacing_wpm = wpm;
+                        "OK"
+                    }
                 }
                 Command::Mode(mode) if idle && !decoder.in_character() => {
                     view.mode = mode;
@@ -335,7 +344,8 @@ pub async fn run(
         }
 
         let edge = if let Some(player) = playing.as_mut() {
-            let edge = player.tick(now, unit);
+            let edge =
+                player.tick_with_spacing(now, unit, spacing_micros(view.wpm, view.spacing_wpm));
             if player.done() {
                 playing = None;
             }
@@ -352,9 +362,14 @@ pub async fn run(
         } else {
             keyer.tick(now, paddles, unit, view.mode)
         };
+        let spacing = if playing.is_some() || view.playing {
+            spacing_micros(view.wpm, view.spacing_wpm)
+        } else {
+            unit
+        };
         if let Some(edge) = edge {
             view.mark = matches!(edge, Edge::Down(_));
-            if decoder.edge(now, &edge, unit) {
+            if decoder.edge_with_spacing(now, &edge, unit, spacing) {
                 emit(&mut view, b' ');
             }
         }

@@ -12,7 +12,7 @@ use crate::controller::{COMMANDS, KEYBOARD, REPLIES};
 use crate::screen::{self, Request};
 
 const PACKET: usize = 64;
-const HELP: &str = "status | speed 5..60 | mode a|b | tx on|off | hid on|off\r\n\
+const HELP: &str = "status | speed 5..60 | spacing 5..60 | mode a|b | tx on|off | hid on|off\r\n\
     dit [ms] | dah [ms] | squeeze [ms] | release\r\n\
     memory 1..4 | store 1..4 [message] | play 1..4 | stop | clear\r\n\
     display | display reset|redraw|test [blocking|dma]\r\n\

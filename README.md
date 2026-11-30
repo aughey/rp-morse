@@ -8,9 +8,11 @@ The async controller owns the key line and timestamps the Morse elements. The sc
 
 ## Touch controls
 
-Tap the buttons around the outside of the display. Each contact performs one action; lift your finger before tapping again.
+Tap anywhere in a button’s angular slice in the outer ring of the display. The center is reserved for status. Each contact performs one action; lift your finger before tapping again.
 
-- **SPEED**: adjust 5�60 WPM with �1, �5, or the 20/25 WPM presets. Release paddles and wait for sending to finish before changing speed or mode.
+- **SPEED**: adjust 5–60 WPM with ±1, ±5, or the 20 WPM preset. Release paddles and wait for sending to finish before changing speed or mode.
+- **OPERATE**: open from HOME for direct M1, M2, and M3 playback, +3/−3 character WPM (clamped to 5–60), TX, and STOP. These use the first three saved slots; the fourth remains available in MEMORY. Speed changes require an idle keyer.
+- **Farnsworth**: SPEED → SPACING adjusts effective WPM independently from character WPM. MATCH restores normal spacing. Marks and gaps within characters use character speed; letter/word gaps use [ARRL PARIS Farnsworth timing](https://www.arrl.org/files/file/Technology/x9004008.pdf). Spacing is 5 WPM up to character speed. Lowering character speed clamps spacing; when both speeds match they change together. Physical paddles retain normal iambic timing.
 - **MEMORY**: NEXT/PREV selects one of four slots; EDIT opens the selected message. Choose a group, then a character. MORE switches to the remaining letters, digits, space, and punctuation. DELETE removes the last character. SAVE stores up to 48 characters in flash; CANCEL discards changes. Delete all characters and save to erase a slot. Editing and saving require TX off and an idle keyer.
 - **PLAY** sends the saved memory at the selected speed. With TX off it is practice playback; arm TX to key the radio interface. A paddle interrupts playback. **STOP** cancels sending and disarms TX.
 - **SETUP**: choose Iambic A/B, toggle USB keyboard typing (HID), arm/disarm TX, or clear decoded text. TX and HID also have shortcuts on the home screen. HOME returns to the main display.
@@ -135,6 +137,7 @@ Open the serial port in a terminal that sends complete lines, such as a serial m
 | Command | Action |
 | --- | --- |
 | `status` | Show speed, iambic mode, radio and keyboard settings, and selected memory. |
+| `spacing 10` | Set effective Farnsworth playback speed, no higher than character speed. |
 | `speed 25` or `mode a` | Change speed from 5–60 WPM or choose Iambic A/B. |
 | `dit`, `dah`, `squeeze 120`, `release` | Exercise either virtual contact or both. Pass a hold duration from 1–3000 ms. Virtual paddles are available with TX off. |
 | `store 1 CQ CQ DE N9IOX` | Save an uppercase Morse message. Send `store 1` with no message to erase it. Edit memories with TX off. |

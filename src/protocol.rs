@@ -7,6 +7,7 @@ use crate::{
 pub enum Command {
     Status,
     Speed(u8),
+    Spacing(u8),
     Mode(Mode),
     Virtual(u8, u16),
     Tx(bool),
@@ -23,6 +24,7 @@ pub fn parse(line: &str) -> Option<Command> {
     Some(match verb {
         "status" if args.is_empty() => Command::Status,
         "speed" => Command::Speed(args.parse().ok().filter(|wpm| (5..=60).contains(wpm))?),
+        "spacing" => Command::Spacing(args.parse().ok().filter(|wpm| (5..=60).contains(wpm))?),
         "mode" if args.eq_ignore_ascii_case("a") => Command::Mode(Mode::A),
         "mode" if args.eq_ignore_ascii_case("b") => Command::Mode(Mode::B),
         "dit" | "dah" | "squeeze" => {
@@ -105,6 +107,9 @@ mod tests {
         assert_eq!(parse("release"), Some(Command::Virtual(0, 0)));
         assert_eq!(parse("dah 3001"), None);
         assert_eq!(parse("speed 0"), None);
+        assert_eq!(parse("spacing 10"), Some(Command::Spacing(10)));
+        assert_eq!(parse("spacing 4"), None);
+        assert_eq!(parse("spacing 61"), None);
     }
 
     #[test]

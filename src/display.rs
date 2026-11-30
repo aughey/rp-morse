@@ -30,6 +30,7 @@ pub struct View {
     pub ui: crate::ui::Ui,
     pub memories: crate::memory::Slots,
     pub wpm: u8,
+    pub spacing_wpm: u8,
     pub mode: Mode,
     pub physical: u8,
     pub virtual_paddle: u8,
@@ -48,6 +49,7 @@ impl View {
             ui: crate::ui::Ui::new(),
             memories: [crate::memory::Message::EMPTY; crate::memory::SLOTS],
             wpm: 20,
+            spacing_wpm: 20,
             mode: Mode::B,
             physical: 0,
             virtual_paddle: 0,
@@ -59,6 +61,15 @@ impl View {
             pending: String::new(),
             decoded: String::new(),
         }
+    }
+
+    pub fn set_speed(&mut self, wpm: u8) {
+        self.spacing_wpm = if self.spacing_wpm == self.wpm {
+            wpm
+        } else {
+            self.spacing_wpm.min(wpm)
+        };
+        self.wpm = wpm;
     }
 }
 
@@ -114,6 +125,8 @@ pub fn rows(view: &View) -> [Line; ROW_COUNT] {
     let title = match view.ui.page {
         Page::Home => "RP MORSE",
         Page::Speed => "SPEED",
+        Page::Spacing => "SPACING",
+        Page::Operate => "OPERATE",
         Page::Memories => "MEMORIES",
         Page::Settings => "SETTINGS",
         Page::Edit => "EDIT MEMORY",
@@ -157,8 +170,9 @@ pub fn rows(view: &View) -> [Line; ROW_COUNT] {
     }
     lines[4] = Line::new(
         format_args!(
-            "{} WPM  {}  M{}",
+            "C{} S{} {} M{}",
             view.wpm,
+            view.spacing_wpm,
             if view.mode == Mode::A { "A" } else { "B" },
             view.slot + 1
         ),
@@ -232,6 +246,17 @@ pub fn rows(view: &View) -> [Line; ROW_COUNT] {
 
 pub fn draw_line(band: &mut Band, line: &Line, i: usize) {
     band.pixels.fill(0);
+    // Draw the actual touch annulus, including angular and inner boundaries.
+    for (n, pixel) in band.pixels.chunks_exact_mut(2).enumerate() {
+        let x = (n % WIDTH) as u16;
+        let y = (row_y(i) + n / WIDTH) as u16;
+        if let Some(sector) = ui::hit(x, y) {
+            let border = ui::hit(x.saturating_sub(1), y) != Some(sector)
+                || ui::hit(x, y.saturating_sub(1)) != Some(sector);
+            pixel
+                .copy_from_slice(&if border { MUTED } else { Rgb565::new(2, 12, 8) }.to_be_bytes());
+        }
+    }
     let font: &MonoFont<'_> = &FONT_6X10;
     let style = MonoTextStyle::new(font, line.color);
     let glyph_y = (HEIGHT as i32 - font.character_size.height as i32) / 2;
@@ -252,19 +277,6 @@ pub fn draw_line(band: &mut Band, line: &Line, i: usize) {
         }
         let (x, y) = ui::BUTTONS[b];
         let local_y = y - row_y(i) as i32;
-        use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle};
-        let _ = Rectangle::new(
-            Point::new(x, local_y),
-            Size::new(ui::BUTTON_W as u32, ui::BUTTON_H as u32),
-        )
-        .into_styled(
-            PrimitiveStyleBuilder::new()
-                .fill_color(Rgb565::new(2, 12, 8))
-                .stroke_color(MUTED)
-                .stroke_width(1)
-                .build(),
-        )
-        .draw(band);
         let _ = Text::with_text_style(
             label,
             Point::new(x + ui::BUTTON_W / 2, local_y + 10),

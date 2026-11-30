@@ -71,10 +71,17 @@ function start() {
   for (const id of ['speed', 'mode']) $(id).addEventListener('change', () => {
     try { sim.configure(Number($('speed').value), $('mode').value === 'a'); report('Settings applied.'); }
     catch (error) { report(error); $('speed').value = speed; $('mode').value = mode; return; }
-    speed = Number($('speed').value); mode = $('mode').value;
+    speed = sim.speed(); mode = $('mode').value;
+    $('spacing').value = sim.spacing_speed(); $('spacing').max = speed;
+  });
+  $('spacing').addEventListener('change', () => {
+    try { sim.configure_spacing(Number($('spacing').value)); report('Farnsworth spacing applied.'); }
+    catch (error) { report(error); }
+    $('spacing').value = sim.spacing_speed();
+    previousDisplay = '';
   });
   let speed = 20, mode = 'b';
-  // The circular display uses the same hit boxes and menus as the board.
+  // The circular display uses the same radial slices and menus as the board.
   let screenPointer = null;
   $('screen').addEventListener('pointerdown', event => {
     if (screenPointer !== null) return;
@@ -86,6 +93,7 @@ function start() {
       Math.floor((event.clientY - rect.top) * 240 / rect.height));
     speed = sim.speed(); mode = sim.mode_a() ? 'a' : 'b';
     $('speed').value = speed; $('mode').value = mode;
+    $('spacing').value = sim.spacing_speed(); $('spacing').max = speed;
     const slot = sim.selected_slot();
     if (Number($('slot').value) !== slot) {
       $('slot').value = slot; $('message').value = sim.memory(slot);
