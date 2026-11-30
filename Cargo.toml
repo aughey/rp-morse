@@ -8,6 +8,10 @@ members = ["web"]
 default-members = ["."]
 resolver = "2"
 
+[features]
+default = ["pico-audio"]
+pico-audio = ["embassy-executor/executor-interrupt"]
+
 [dependencies]
 embedded-graphics = "0.8"
 heapless = "0.9"
@@ -21,6 +25,7 @@ embassy-rp = { version = "0.10", features = ["rp2040", "time-driver", "critical-
 embassy-sync = "0.8"
 embassy-time = "0.5"
 embassy-usb = { version = "0.6", default-features = false }
+pio = "0.3"
 
 [profile.release]
 codegen-units = 1

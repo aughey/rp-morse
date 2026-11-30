@@ -4,6 +4,7 @@ pub mod display;
 pub mod memory;
 pub mod morse;
 pub mod protocol;
+pub mod sidetone;
 pub mod ui;
 
 #[cfg(test)]

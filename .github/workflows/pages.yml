@@ -27,7 +27,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Test keyer and browser adapter
         run: cargo test --workspace --locked
-      - name: Build board firmware
+      - name: Build board firmware without audio (optional memory button)
+        run: cargo firmware --locked --no-default-features
+      - name: Build board firmware with Pico Audio Pack
         run: cargo firmware --locked
       - name: Install pinned Trunk binary
         working-directory: ${{ runner.temp }}

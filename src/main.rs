@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+mod audio;
 #[cfg(target_os = "none")]
 mod controller;
 #[cfg(target_os = "none")]
@@ -19,24 +21,59 @@ fn main() {
 use embassy_futures::join::{join, join3};
 #[cfg(target_os = "none")]
 use embassy_rp::gpio::{Input, Level, Output, Pull};
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+use embassy_rp::interrupt::{self, InterruptExt};
 #[cfg(target_os = "none")]
 use embassy_rp::{bind_interrupts, dma, i2c, peripherals, spi, usb as rp_usb};
+
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+static AUDIO_EXECUTOR: embassy_executor::InterruptExecutor =
+    embassy_executor::InterruptExecutor::new();
+
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+struct AudioExecutorHandler;
+
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+impl interrupt::typelevel::Handler<interrupt::typelevel::SWI_IRQ_0> for AudioExecutorHandler {
+    unsafe fn on_interrupt() {
+        // Only this handler polls the executor; start() runs before it is unmasked.
+        unsafe { AUDIO_EXECUTOR.on_interrupt() }
+    }
+}
 
 #[cfg(target_os = "none")]
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => rp_usb::InterruptHandler<peripherals::USB>;
-    DMA_IRQ_0 => dma::InterruptHandler<peripherals::DMA_CH0>;
+    DMA_IRQ_0 => dma::InterruptHandler<peripherals::DMA_CH0>, dma::InterruptHandler<peripherals::DMA_CH1>;
     I2C1_IRQ => i2c::InterruptHandler<peripherals::I2C1>;
+});
+
+#[cfg(all(target_os = "none", feature = "pico-audio"))]
+bind_interrupts!(struct AudioIrqs {
+    PIO0_IRQ_0 => embassy_rp::pio::InterruptHandler<peripherals::PIO0>;
+    SWI_IRQ_0 => AudioExecutorHandler;
 });
 
 #[cfg(target_os = "none")]
 #[embassy_executor::main]
 async fn main(_spawner: embassy_executor::Spawner) {
     let p = embassy_rp::init(Default::default());
+    #[cfg(feature = "pico-audio")]
+    {
+        // Refill audio independently of the display/controller thread executor.
+        interrupt::DMA_IRQ_0.set_priority(interrupt::Priority::P2);
+        interrupt::SWI_IRQ_0.set_priority(interrupt::Priority::P2);
+        AUDIO_EXECUTOR
+            .start(interrupt::SWI_IRQ_0)
+            .spawn(audio::run(p.PIO0, p.DMA_CH1, p.PIN_18, p.PIN_27, p.PIN_28).unwrap());
+    }
     let key = Output::new(p.PIN_26, Level::Low);
     let dit = Input::new(p.PIN_16, Pull::Up);
     let dah = Input::new(p.PIN_17, Pull::Up);
-    let memory_button = Input::new(p.PIN_27, Pull::Up);
+    #[cfg(not(feature = "pico-audio"))]
+    let memory_button = Some(Input::new(p.PIN_27, Pull::Up));
+    #[cfg(feature = "pico-audio")]
+    let memory_button = None;
     let flash = embassy_rp::flash::Flash::new_blocking(p.FLASH);
 
     let mut spi_config = spi::Config::default();

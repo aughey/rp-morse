@@ -137,7 +137,7 @@ impl Debounce {
 pub async fn run(
     dit: Input<'static>,
     dah: Input<'static>,
-    button: Input<'static>,
+    button: Option<Input<'static>>,
     mut key: Output<'static>,
     mut flash: BoardFlash,
     mut watchdog: Watchdog,
@@ -304,7 +304,7 @@ pub async fn run(
             }
         }
 
-        if button_filter.sample(now, button.is_low(), 12_000) {
+        if button_filter.sample(now, button.as_ref().is_some_and(Input::is_low), 12_000) {
             button_pressed.get_or_insert(now);
         } else if let Some(pressed) = button_pressed.take() {
             if now - pressed >= 600_000 {
@@ -373,6 +373,8 @@ pub async fn run(
                 emit(&mut view, b' ');
             }
         }
+        #[cfg(feature = "pico-audio")]
+        crate::audio::set_mark(view.mark);
         if view.armed && view.mark {
             key.set_high();
         } else {

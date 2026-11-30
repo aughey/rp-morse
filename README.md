@@ -27,7 +27,7 @@ GPIO numbers below are RP2040 GPIO numbers for the RP2040-Touch-LCD-1.28. The di
 | --- | --- | --- |
 | Paddle dit and dah | GP16, GP17 | Normally open contacts to board GND. Internal pull-ups are enabled. |
 | Radio key output | GP26 | Active-high control **into a separate keying interface**. |
-| Optional memory button | GP27 | Momentary contact to board GND. Tap to play or cancel. Hold for 600 ms and release to select the next slot. |
+| Optional memory button (audio disabled build only) | GP27 | Momentary contact to board GND. Tap to play or cancel. Hold for 600 ms and release to select the next slot. Default audio firmware uses this pin as BCK instead. |
 | LCD via SPI1 | GP8 DC, GP9 CS, GP10 SCK, GP11 MOSI, GP13 reset | Onboard GC9A01A, 16 MHz SPI. GP12 is LCD MISO, held as an input; the firmware only writes to the LCD. |
 | Touch via I2C1 | GP6 SDA, GP7 SCL, GP22 reset | Onboard CST816S at address 0x15. GP21 interrupt is unused; coordinates are polled asynchronously. |
 | LCD backlight | GP25 | Enabled automatically. No build feature is needed. |
@@ -54,10 +54,10 @@ numbering the loose wires. Do not infer pin 1 from a wire color.
 | 6 | ADC_AVDD | ADC analog supply/reference rail. Leave disconnected. |
 | 7 | GP16 | Dit contact; normally open switch to pin 1 or 5. |
 | 8 | GP17 | Dah contact; normally open switch to pin 1 or 5. |
-| 9 | GP18 | Spare GPIO, unused by this app. |
+| 9 | GP18 | I2S DATA to Audio Pack header contact 12 (GP9). |
 | 10 | GP26 | Active-high radio keying-interface control. |
-| 11 | GP27 | Optional memory button; normally open switch to pin 1 or 5. |
-| 12 | GP28 | Spare GPIO/ADC, unused by this app. |
+| 11 | GP27 | I2S BCK to Audio Pack header contact 14 (GP10). Optional memory button only with audio disabled. |
+| 12 | GP28 | I2S LRCK to Audio Pack header contact 15 (GP11). |
 
 **Cable colors:** Waveshare's electrical schematic does not define a wire-color
 assignment. Colors on the actual supplied harness have not been verified, so no
@@ -69,6 +69,92 @@ The display is wired internally; none of the 12 cable leads need to be connected
 for the screen or USB serial to work. GPIO inputs use 3.3 V logic.
 
 For the IC-718, use a normally open isolated switch or isolated solid-state keying interface that closes the same two contacts as a straight key. Use a 10 kΩ pull-down at the interface's GP26 control input so it stays open while the Pico boots or resets. Keep the radio key jack electrically separate from the Pico GPIO. On the radio, use the rear ¼-inch KEY jack and set `CW PADDL` to `oF` for a straight key. Check the connector drawing in the [IC-718 advanced manual](https://www.icomeurope.com/wp-content/uploads/2025/02/IC-718_ENG_AM_0.pdf). Verify the interface opens at reset and during practice, then verify key pulses with a meter or scope before connecting the radio.
+
+## Pico Audio Pack: 600 Hz hardware sidetone
+
+The default firmware drives the [Pimoroni Pico Audio Pack (PIM544)](https://shop.pimoroni.com/products/pico-audio-pack).
+It plays a 600 Hz sine in both channels during each Morse mark, including
+physical/USB paddles and memory playback, with TX either on or off. It starts
+silent. There is no separate audio enable command. Radio keying still uses GP26.
+
+### Wiring to the Waveshare cable
+
+Power off before wiring. Connect the Audio Pack with individual jumper wires;
+its normal GP9/GP10/GP11 assignment conflicts with this board's LCD. The GPIO
+labels at the Audio Pack end describe its **Pico-format socket contacts**, not
+the GPIO numbers used by this firmware. The following wiring uses only the
+Waveshare P2 cable, with contact numbering as described above:
+
+- **P2 pin 9 / GP18 -> Audio Pack contact 12 / GP9 / I2S_DATA.**
+- **P2 pin 11 / GP27 -> Audio Pack contact 14 / GP10 / I2S_BCK.**
+- **P2 pin 12 / GP28 -> Audio Pack contact 15 / GP11 / I2S_LRCK.**
+- **P2 pin 1 or 5 / GND -> Audio Pack contact 38 / GND.** Other Audio Pack
+  contacts marked GND are equivalent.
+- **P2 pin 2 / VSYS -> Audio Pack contact 39 / VSYS.** This powers the Pack's
+  onboard 3.3 V regulator and headphone amplifier. For the initial test, power
+  the Waveshare from USB and disconnect any battery. Do not add a second power
+  source at the Audio Pack. For other power arrangements, check the available
+  VSYS voltage and supply capacity against the Pack schematic first.
+- **Audio Pack contact 29 / GP22 / MUTE: leave unconnected.** Its onboard 10 kOhm
+  pull-up enables the DAC and headphone amp. Pulling this contact to GND mutes
+  both outputs. Do not connect it to Waveshare GP22 (the touch reset).
+
+These are two different connector numbering systems: P2 is the Waveshare
+12-contact cable; Audio Pack contacts use the standard Pico 40-contact layout.
+Use [Pimoroni's top/bottom pinout](https://cdn.shopify.com/s/files/1/0174/1800/files/pico-audio-pinout_600x600.png?v=1611503787)
+to identify the socket orientation and check against the
+[Audio Pack schematic](https://cdn.shopify.com/s/files/1/0174/1800/files/pico_audio_pack_schematic.pdf?v=1647429199).
+Connect only the five required wires above; leave the other Pack contacts,
+including 3V3, VBUS and MUTE, disconnected. No I2C configuration or MCLK wire
+is needed: the DAC is strapped for I2S and derives its clock from BCK.
+
+**Remove the optional GP27 memory button before using this build.** GP27 is
+now a driven clock output; a button to GND would short it when pressed. Use the
+touchscreen MEMORY/PLAY controls or USB instead. To restore the original button
+and leave GP18/GP28 unused, disconnect the audio signal wires and build with:
+
+```powershell
+cargo +stable firmware --no-default-features
+```
+
+### Driver and signal details
+
+`src/audio.rs` contains the eight-instruction PIO program and async DMA driver.
+It uses PIO0 state machine 0 and DMA channel 1; the display retains DMA channel 0.
+GP27 and GP28 must remain consecutive because BCK and LRCK are PIO side-set pins.
+The program shifts MSB first, changes DATA on BCK's falling edge, and changes
+LRCK one bit before the next channel's MSB, as required by standard I2S.
+
+The stream is signed 16-bit stereo at nominally 48 kHz: LRCK is 48 kHz, BCK is
+1.536 MHz, and the PIO instruction clock is 3.072 MHz. The divider is calculated
+from the actual system clock; its fractional rounding slightly changes the
+sample rate and pitch. Each 32-bit DMA word holds the left sample in the upper
+half and the identical right sample in the lower half. `src/sidetone.rs` generates
+the 80-sample sine with integer math, a full-scale peak of 32767 (0 dBFS), and a 3 ms
+attack/release ramp to reduce key clicks.
+
+Two 96-frame buffers overlap synthesis and DMA. Audio runs on its own SWI_IRQ_0
+interrupt executor so display rendering cannot block normal refills. It keeps
+streaming zeros between marks, allowing the DAC to retain clock lock. Buffering
+adds up to about 4.2 ms before a new envelope starts, plus the 3 ms ramp and the
+DAC's own delay. Flash saves are allowed only while idle; flash operations or
+other long interrupt-masking sections can interrupt the stream temporarily.
+Do not use this audio output as the radio keying signal.
+
+### Build and bench check
+
+Build/load using the normal instructions below; `pico-audio` is enabled by
+default. Firmware volume is full scale. Start with the headphone gain switch on
+**LOW**. Use the **PHONES** jack for headphones, or **LINE OUT** for powered
+speakers/an external amplifier. Neither output is a bare-speaker power output.
+
+With TX off, send `dit` and `dah` over USB: each should produce a short/long tone
+and then silence. Check both physical paddles, memory PLAY, STOP, and paddle
+interruption of playback. These checks do not need a radio connected. On a
+logic analyzer, check GP27 for approximately 1.536 MHz and GP28 for approximately
+48 kHz; decode GP18 as standard 16-bit I2S with a one-bit delay. Confirm identical
+left/right samples and zeros after the release ramp. Compilation and host tests
+verify software behavior; physical output/timing still require this bench test.
 
 ## Browser preview
 
