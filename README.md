@@ -19,6 +19,41 @@ Tap anywhere in a button’s angular slice in the outer ring of the display. The
 
 The memory screen shows the slot, TX state, and playback state. The editor shows the character count. The browser display accepts mouse or touch input and saves edited memories in browser storage; its TX/HID indicators model configuration without driving hardware or typing into other applications.
 
+## Low-power standby and paddle wake
+
+The board enters RP2040 dormant mode after **five minutes without activity**.
+Paddles, sending, memory-button input, touch contact, and USB serial input restart
+the idle interval. Standby waits for sending and decoding to finish and for all
+contacts to be released. The browser simulator does not enter hardware standby.
+
+Before stopping the clocks, the firmware disarms TX and HID, drives GP26 low,
+switches off the GP25 backlight, sends LCD display-off/sleep commands, holds the
+touch controller in reset, stops audio PIO/DMA, and disconnects USB. Each peripheral
+task acknowledges that it has stopped; a three-second preparation timeout aborts
+standby and resumes the tasks. Input during preparation also cancels standby.
+
+Close **either paddle contact (GP16 or GP17 to GND)** to wake. The wake press is
+consumed: both paddles must remain released for 20 ms before keying resumes.
+TX and HID remain off until explicitly enabled again. The display is initialized
+and redrawn, audio restarts silently, and USB enumerates again; reopen the serial
+port if your terminal does not reconnect automatically. Touch, USB, and the optional
+memory button do not wake a dormant board. RAM settings, unsaved editor text, and
+saved memories are retained. The watchdog is stopped only while clocks are dormant.
+
+This is standby with power still applied, not a battery disconnect. Board regulators
+and the externally powered Audio Pack still consume current. The Audio Pack's MUTE
+pin is not controlled by this firmware; reducing its standby consumption further
+requires hardware changes. Measure current on the assembled device to establish
+battery life. The timeout is `IDLE_TIMEOUT` in `src/standby.rs`.
+
+Bench-check with the radio disconnected: leave the board idle for five minutes and
+verify a dark backlight, stopped I2S clocks, USB disconnect, and GP26 low. Wake with
+each paddle separately, then both together. Hold the waking contact and verify no
+tone or key output until release and a new press. Verify USB reconnects, TX/HID stay
+off, and memory/settings survive several sleep/wake cycles. Check that sending,
+held contacts, touch, and serial input postpone standby. Firmware builds and host
+tests do not verify physical wake, peripheral recovery, or standby current.
+
 ## Pin assignments
 
 GPIO numbers below are RP2040 GPIO numbers for the RP2040-Touch-LCD-1.28. The display wiring follows [Waveshare's touch-board demo](https://github.com/waveshareteam/RP2040-Touch-LCD-1.28). Check connector continuity before connecting external paddles or radio interfaces.

@@ -2,19 +2,20 @@ use core::fmt::Write as _;
 
 use embassy_rp::{
     flash::{Blocking, Flash},
-    gpio::{Input, Output},
+    gpio::{DormantWakeConfig, Input, Output},
     peripherals::FLASH,
     watchdog::Watchdog,
 };
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, signal::Signal,
 };
-use embassy_time::{Duration, Instant, Ticker};
+use embassy_time::{Duration, Instant, Ticker, Timer};
 use heapless::String;
 use rp_morse::{
     memory::{Message, PAGE, SLOTS, Slots, decode_page, encode_page, sequence_is_newer},
     morse::{DAH, DIT, Decoder, Edge, Keyer, Playback, dit_micros, spacing_micros},
     protocol::Command,
+    standby::{IdleTimeout, ReleaseGate},
 };
 
 type Local = CriticalSectionRawMutex;
@@ -135,8 +136,8 @@ impl Debounce {
 }
 
 pub async fn run(
-    dit: Input<'static>,
-    dah: Input<'static>,
+    mut dit: Input<'static>,
+    mut dah: Input<'static>,
     button: Option<Input<'static>>,
     mut key: Output<'static>,
     mut flash: BoardFlash,
@@ -158,6 +159,7 @@ pub async fn run(
     let mut ticker = Ticker::every(Duration::from_millis(1));
     let watchdog_timeout = Duration::from_millis(800);
     watchdog.start(watchdog_timeout);
+    let mut idle_timeout = IdleTimeout::new(Instant::now().as_micros());
 
     loop {
         ticker.next().await;
@@ -389,6 +391,85 @@ pub async fn run(
         if previous.as_ref() != Some(&view) {
             SCREEN.signal(view.clone());
             previous = Some(view.clone());
+        }
+
+        let activity = crate::power::take_activity();
+        let busy = activity
+            || touch.is_some()
+            || touch_command.is_some()
+            || serial_command.is_some()
+            || dit.is_low()
+            || dah.is_low()
+            || button.as_ref().is_some_and(Input::is_low)
+            || !keyer.idle()
+            || playing.is_some()
+            || view.physical != 0
+            || view.virtual_paddle != 0
+            || view.mark
+            || handoff.is_some()
+            || decoder.in_character();
+        if idle_timeout.update(now, busy) {
+            view.armed = false;
+            view.hid = false;
+            key.set_low();
+            #[cfg(feature = "pico-audio")]
+            crate::audio::set_mark(false);
+            SCREEN.signal(view.clone());
+            crate::power::request_sleep();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut cancelled = false;
+            while !crate::power::all_ready() && Instant::now() < deadline {
+                if dit.is_low()
+                    || dah.is_low()
+                    || button.as_ref().is_some_and(Input::is_low)
+                    || crate::power::take_activity()
+                    || !COMMANDS.is_empty()
+                    || !TOUCH.is_empty()
+                {
+                    cancelled = true;
+                    break;
+                }
+                watchdog.feed(watchdog_timeout);
+                Timer::after_millis(1).await;
+            }
+            if crate::power::all_ready() && !cancelled {
+                let wake = DormantWakeConfig {
+                    level_low: true,
+                    ..Default::default()
+                };
+                // Level detection handles a closure during preparation without
+                // losing its edge. Keep both guards alive for the entire sleep.
+                let _dit_wake = dit.dormant_wake(wake);
+                let _dah_wake = dah.dormant_wake(wake);
+                watchdog.stop();
+                // No interrupt may observe partially restored system clocks.
+                cortex_m::interrupt::free(|_| embassy_rp::clocks::dormant_sleep());
+                watchdog.start(watchdog_timeout);
+            }
+            // A failed preparation resumes all tasks instead of sleeping with
+            // an active peripheral. Successful wake also comes through here.
+            crate::power::resume();
+            while COMMANDS.try_receive().is_ok() {}
+            while TOUCH.try_receive().is_ok() {}
+            while KEYBOARD.try_receive().is_ok() {}
+            REPLIES.reset();
+            let mut release = ReleaseGate::default();
+            while !release.released(Instant::now().as_micros(), dit.is_low() || dah.is_low()) {
+                watchdog.feed(watchdog_timeout);
+                Timer::after_millis(1).await;
+            }
+            dit_filter = Debounce::new();
+            dah_filter = Debounce::new();
+            button_filter = Debounce::new();
+            button_pressed = None;
+            keyer = Keyer::new();
+            decoder = Decoder::default();
+            view.physical = 0;
+            view.virtual_paddle = 0;
+            view.pending.clear();
+            previous = None;
+            idle_timeout = IdleTimeout::new(Instant::now().as_micros());
+            ticker = Ticker::every(Duration::from_millis(1));
         }
     }
 }

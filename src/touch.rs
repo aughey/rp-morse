@@ -11,6 +11,12 @@ const ADDRESS: u16 = 0x15;
 
 pub async fn run(mut bus: I2c<'static, I2C1, Async>, mut reset: Output<'static>) {
     loop {
+        if crate::power::TOUCH.requested() {
+            // No I2C transfer is in flight. Hold reset throughout standby;
+            // the normal initialization below restores polling after wake.
+            reset.set_low();
+            crate::power::TOUCH.park().await;
+        }
         reset.set_low();
         Timer::after_millis(10).await;
         reset.set_high();
@@ -45,6 +51,9 @@ pub async fn run(mut bus: I2c<'static, I2C1, Async>, mut reset: Output<'static>)
         let mut down = false;
         let mut errors = 0;
         loop {
+            if crate::power::TOUCH.requested() {
+                break;
+            }
             Timer::after_millis(15).await;
             let mut data = [0; 6];
             match with_timeout(
@@ -56,6 +65,9 @@ pub async fn run(mut bus: I2c<'static, I2C1, Async>, mut reset: Output<'static>)
                 Ok(Ok(())) => {
                     errors = 0;
                     let touching = data[1] & 0x0f != 0;
+                    if touching {
+                        crate::power::note_activity();
+                    }
                     let x = (u16::from(data[2] & 0x0f) << 8) | u16::from(data[3]);
                     let y = (u16::from(data[4] & 0x0f) << 8) | u16::from(data[5]);
                     // One action per contact. Holding or dragging never repeats

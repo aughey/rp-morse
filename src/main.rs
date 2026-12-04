@@ -6,6 +6,8 @@ mod audio;
 #[cfg(target_os = "none")]
 mod controller;
 #[cfg(target_os = "none")]
+mod power;
+#[cfg(target_os = "none")]
 mod screen;
 #[cfg(target_os = "none")]
 mod touch;
@@ -87,7 +89,7 @@ async fn main(_spawner: embassy_executor::Spawner) {
         Output::new(p.PIN_9, Level::High),
         Output::new(p.PIN_13, Level::High),
     );
-    let _backlight = Output::new(p.PIN_25, Level::High);
+    let backlight = Output::new(p.PIN_25, Level::High);
     let touch_bus = i2c::I2c::new_async(p.I2C1, p.PIN_7, p.PIN_6, Irqs, i2c::Config::default());
     let touch_reset = Output::new(p.PIN_22, Level::High);
 
@@ -95,7 +97,10 @@ async fn main(_spawner: embassy_executor::Spawner) {
     let driver = rp_usb::Driver::new(p.USB, Irqs);
     join3(
         controller::run(dit, dah, memory_button, key, flash, watchdog),
-        join(screen::run(display), touch::run(touch_bus, touch_reset)),
+        join(
+            screen::run(display, backlight),
+            touch::run(touch_bus, touch_reset),
+        ),
         usb::run(driver),
     )
     .await;

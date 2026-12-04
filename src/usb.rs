@@ -1,4 +1,5 @@
 use embassy_futures::join::join3;
+use embassy_futures::select::select;
 use embassy_rp::{peripherals::USB, usb::Driver};
 use embassy_time::{Duration, Instant, with_timeout};
 use embassy_usb::{
@@ -58,8 +59,8 @@ pub async fn run(driver: Driver<'static, USB>) {
         &mut msos_descriptor,
         &mut control_buffer,
     );
-    let serial = cdc_acm::CdcAcmClass::new(&mut builder, &mut serial_state, PACKET as u16);
-    let keys = hid::HidWriter::<_, REPORT_BYTES>::new(
+    let mut serial = cdc_acm::CdcAcmClass::new(&mut builder, &mut serial_state, PACKET as u16);
+    let mut keys = hid::HidWriter::<_, REPORT_BYTES>::new(
         &mut builder,
         &mut keyboard_state,
         hid::Config {
@@ -72,13 +73,45 @@ pub async fn run(driver: Driver<'static, USB>) {
         },
     );
     let mut device = builder.build();
-    join3(device.run(), serial_loop(serial), keyboard_loop(keys)).await;
+    loop {
+        select(
+            join3(
+                device.run(),
+                serial_loop(&mut serial),
+                keyboard_loop(&mut keys),
+            ),
+            crate::power::USB.wait_request(),
+        )
+        .await;
+        // run() is not cancellation safe: disable resets its logical state.
+        device.disable().await;
+        // Embassy RP 0.10's Bus::disable() is a no-op. Explicitly detach and
+        // mask IRQs while parked; the host will enumerate afresh after wake.
+        // All USB futures have been dropped, so only this task owns these regs.
+        let regs = embassy_rp::pac::USB;
+        regs.sie_ctrl().modify(|w| w.set_pullup_en(false));
+        let interrupts = regs.inte().read();
+        regs.inte().write(|w| w.0 = 0);
+        for i in 0..15 {
+            regs_dpram_disable_endpoint(i);
+        }
+        embassy_time::Timer::after_millis(20).await;
+        crate::power::USB.park().await;
+        regs.inte().write_value(interrupts);
+        regs.sie_ctrl().modify(|w| w.set_pullup_en(true));
+    }
 }
 
-async fn serial_loop<'a>(mut serial: cdc_acm::CdcAcmClass<'a, Driver<'a, USB>>) {
+fn regs_dpram_disable_endpoint(index: usize) {
+    let dpram = embassy_rp::pac::USB_DPRAM;
+    dpram.ep_in_control(index).modify(|w| w.set_enable(false));
+    dpram.ep_out_control(index).modify(|w| w.set_enable(false));
+}
+
+async fn serial_loop<'a>(serial: &mut cdc_acm::CdcAcmClass<'a, Driver<'a, USB>>) {
     loop {
         serial.wait_connection().await;
-        let _ = serial_session(&mut serial).await;
+        let _ = serial_session(serial).await;
         COMMANDS.send(Command::Stop).await;
         let _ = REPLIES.wait().await;
         COMMANDS.send(Command::Hid(false)).await;
@@ -95,6 +128,7 @@ async fn serial_session<'a>(
     let mut overflow = false;
     loop {
         let count = serial.read_packet(&mut packet).await?;
+        crate::power::note_activity();
         for &byte in &packet[..count] {
             match byte {
                 b'\r' | b'\n' => {
@@ -177,7 +211,7 @@ async fn send_text<'a>(
     Ok(())
 }
 
-async fn keyboard_loop<'a>(mut keys: hid::HidWriter<'a, Driver<'a, USB>, REPORT_BYTES>) {
+async fn keyboard_loop<'a>(keys: &mut hid::HidWriter<'a, Driver<'a, USB>, REPORT_BYTES>) {
     loop {
         keys.ready().await;
         if keys.write(&[0; REPORT_BYTES]).await.is_err() {

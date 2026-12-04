@@ -82,6 +82,16 @@ pub async fn run(
         tone.fill(MARK.lock(Cell::get), &mut back);
         transfer.await;
         mem::swap(&mut front, &mut back);
+        if crate::power::AUDIO.requested() {
+            // The DMA transfer is complete; no refill can race clock shutdown.
+            sm0.set_enable(false);
+            sm0.set_pins(Level::Low, &[&data, &bck, &lrck]);
+            crate::power::AUDIO.park().await;
+            tone = Sidetone::default();
+            front.fill(0);
+            back.fill(0);
+            sm0.set_enable(true);
+        }
         // No delay here: queue the next DMA before the FIFO reserve drains.
         // Silence is streamed between marks so the DAC keeps its clock lock.
     }

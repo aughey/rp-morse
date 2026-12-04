@@ -1,6 +1,6 @@
 use crate::controller::SCREEN;
 use core::{cell::Cell, fmt::Write as _};
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either3, select3};
 use embassy_rp::{
     gpio::Output,
     peripherals::SPI1,
@@ -86,6 +86,21 @@ pub struct Display {
 }
 
 impl Display {
+    async fn standby(&mut self, backlight: &mut Output<'static>) {
+        backlight.set_low();
+        // Only called between completed transfers. Reset on a command failure;
+        // wake always runs full initialization and redraws every row.
+        let off = self.command(0x28, &[]);
+        let sleep = self.command(0x10, &[]);
+        Timer::after_millis(120).await;
+        self.cs.set_high();
+        if off.is_err() || sleep.is_err() {
+            self.reset.set_low();
+        }
+        update(|d| d.stage = "standby");
+        crate::power::DISPLAY.park().await;
+    }
+
     pub fn new(
         spi: Spi<'static, SPI1, Async>,
         dc: Output<'static>,
@@ -219,19 +234,27 @@ impl Display {
     }
 }
 
-pub async fn run(mut display: Display) {
+pub async fn run(mut display: Display, mut backlight: Output<'static>) {
     let mut band = Band {
         pixels: [0; WIDTH * HEIGHT * 2],
     };
     let mut view = SCREEN.wait().await;
     loop {
+        if crate::power::DISPLAY.requested() {
+            display.standby(&mut backlight).await;
+        }
         if display.init().await.is_err() {
             Timer::after_millis(500).await;
             continue;
         }
+        backlight.set_high();
         let mut previous: Option<[Line; ROW_COUNT]> = None;
         let mut showing_test = false;
         loop {
+            if crate::power::DISPLAY.requested() {
+                display.standby(&mut backlight).await;
+                break;
+            }
             if !showing_test {
                 let lines = rows(&view);
                 let mut failed = false;
@@ -251,9 +274,19 @@ pub async fn run(mut display: Display) {
                 previous = Some(lines);
                 update(|d| d.stage = "waiting for update");
             }
-            match select(SCREEN.wait(), REQUESTS.receive()).await {
-                Either::First(next) => view = next,
-                Either::Second(request) => match request {
+            match select3(
+                SCREEN.wait(),
+                REQUESTS.receive(),
+                crate::power::DISPLAY.wait_request(),
+            )
+            .await
+            {
+                Either3::First(next) => view = next,
+                Either3::Third(()) => {
+                    display.standby(&mut backlight).await;
+                    break;
+                }
+                Either3::Second(request) => match request {
                     Request::Reset => break,
                     Request::Redraw => {
                         showing_test = false;
